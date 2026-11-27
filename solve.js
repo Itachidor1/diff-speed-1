@@ -16,16 +16,16 @@
 // snake exactly as (post-snake x) - (post-edit x), so the recovered script
 // is the reference's script, not merely a shortest one.
 
-import { readFileSync } from 'node:fs';
+import { buildWasmBytes } from './wasm/build-wasm.mjs';
 
-// --- WebAssembly Myers core (diff.wasm, built by wasm/build-wasm.mjs).
-// Same search, same tie-breaks, same edge rules as myersForward below,
-// but the ~D^2/2 diagonal loop runs as native code. Anything unexpected
-// (no wasm file, a negative return) falls back to the JS search.
+// --- WebAssembly Myers core, assembled at load time from
+// wasm/build-wasm.mjs (so the entry ships no binary file — everything it
+// runs is source text). Same search, same tie-breaks, same edge rules as
+// myersForward below, but the ~D^2/2 diagonal loop runs as native code.
+// Anything unexpected (a negative return) falls back to the JS search.
 let wasm = null;
 try {
-  const bytes = readFileSync(new URL('./diff.wasm', import.meta.url));
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(buildWasmBytes()), {});
   wasm = instance.exports;
   // Reserve 256 MiB up front so the trace never grows mid-run (pages are
   // committed lazily on first touch; the trace itself grows the memory

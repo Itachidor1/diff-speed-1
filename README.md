@@ -11,13 +11,14 @@ makefun-diff's patch for every `{ old, new }` input, faster.
 
 - Lines are interned to small integer ids (one shared table per process),
   so the search compares ints, never strings.
-- The Myers forward search runs in hand-written WebAssembly (`diff.wasm`,
-  built by `wasm/build-wasm.mjs` — a tiny WASM binary emitter, no external
-  tools): the same greedy search as makefun-diff 1.0.0 — furthest-reaching
-  path per diagonal, deletion preferred over insertion on ties, never past
-  either text's end, no edge-diagonal pruning, every run of equal lines
-  followed — with the full V trace kept for an exact backtrack. A pure-JS
-  search with the same semantics is kept as fallback.
+- The Myers forward search runs in hand-written WebAssembly, assembled at
+  load time from `wasm/build-wasm.mjs` (a tiny WASM binary emitter, no
+  external tools, no shipped binary file): the same greedy search as
+  makefun-diff 1.0.0 — furthest-reaching path per diagonal, deletion
+  preferred over insertion on ties, never past either text's end, no
+  edge-diagonal pruning, every run of equal lines followed — with the full
+  V trace kept for an exact backtrack. A pure-JS search with the same
+  semantics is kept as fallback.
 - The patch is built from the recovered edit script with makefun-diff's
   exact hunk and header rules.
 
@@ -36,8 +37,9 @@ makefun-diff's patch for every `{ old, new }` input, faster.
 - `solve.js` — `run(input)`, the entry point.
 - `main.ts` — the harness driver: reads `/input/cases.json`, writes
   `/output/answers.json`.
-- `diff.wasm` — the WASM Myers core.
-- `wasm/build-wasm.mjs` — builds `diff.wasm` (`node wasm/build-wasm.mjs`).
+- `diff.wasm` — not shipped: the WASM Myers core is assembled at load time
+  from `wasm/build-wasm.mjs` (run it directly to write `diff.wasm` for
+  inspection: `node wasm/build-wasm.mjs`).
 
 ## Bounty
 

@@ -1,6 +1,6 @@
-// Builds diff.wasm: a dependency-free WebAssembly module holding the exact
-// Myers forward search of makefun-diff 1.0.0 (same tie-breaks, same edge
-// rules), over integer line ids.
+// Builds the diff WASM module: a dependency-free WebAssembly module holding
+// the exact Myers forward search of makefun-diff 1.0.0 (same tie-breaks,
+// same edge rules), over integer line ids.
 //
 // The module exports:
 //   memory  - linear memory; the caller copies the two id arrays in and
@@ -18,39 +18,15 @@
 //
 // No external tools: this file is a tiny WASM binary emitter (LEB128,
 // sections, a named-label assembler for the structured control flow) and
-// the myers function written against it. Run: node wasm/build-wasm.mjs
-// writes diff.wasm next to solve.js.
+// the myers function written against it.
+//
+// Two uses: solve.js imports buildWasmBytes() and assembles the module at
+// load time (so the entry ships no binary file — everything it runs is
+// source text), and running this file directly writes diff.wasm next to
+// solve.js for inspection: node wasm/build-wasm.mjs
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const out = [];
-const u8 = (b) => out.push(b & 0xff);
-const u32 = (v) => {
-  do {
-    let b = v & 0x7f;
-    v >>>= 7;
-    if (v) b |= 0x80;
-    u8(b);
-  } while (v);
-};
-const s32 = (v) => {
-  for (;;) {
-    let b = v & 0x7f;
-    v >>= 7;
-    if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
-      u8(b);
-      return;
-    }
-    u8(b | 0x80);
-  }
-};
-const bytes = (arr) => arr.forEach(u8);
-const section = (id, body) => {
-  u8(id);
-  u32(body.length);
-  bytes(body);
-};
 
 // --- named-label assembler: instructions are [op, ...args]; control flow
 // uses label names, resolved to depths in a final pass.
@@ -144,7 +120,8 @@ function assemble(instrs) {
 }
 
 // Locals: params a=0 b=1 n=2 m=3 trace=4; locals d=5 k=6 x=7 y=8
-// downX=9 rightX=10 row=11 prev=12 idx=13 s=14 canR=15 canA=16 need=17.
+// downX=9 rightX=10 row=11 prev=12 idx=13 s=14 canR=15 canA=16 need=17
+// twoDm1=18 twoD=19.
 const A = 0;
 const B = 1;
 const N = 2;
@@ -230,13 +207,13 @@ function buildMyers() {
   // row = trace + d*d*4 ; prev = trace + (d-1)*(d-1)*4 ; k = -d.
   push(get(TRACE), get(D), get(D), ['i32.mul'], c(2), ['i32.shl'], ['i32.add'], set(ROW));
   push(get(TRACE), get(D), c(1), ['i32.sub'], get(D), c(1), ['i32.sub'], ['i32.mul'], c(2), ['i32.shl'], ['i32.add'], set(PREV));
-  // TWODM1 = 2d-1, the previous row's length. The two candidates for
-  // diagonal k come from that row: downX = prev[idx-2], rightX = prev[idx]
-  // (idx = k+d). Consecutive iterations share one of them (this row's
-  // rightX is the next row's downX), so the values are carried in locals
-  // and only one load per iteration fetches the next rightX. The deletion
-  // choice is a branchless select; only the snake and the termination
-  // test still branch (both almost always not taken).
+  // TWODM1 = 2d-1, the previous row's length; TWOD = 2d. The two candidates
+  // for diagonal k come from that row: downX = prev[idx-2], rightX =
+  // prev[idx] (idx = k+d). Consecutive iterations share one of them (this
+  // row's rightX is the next row's downX), so the values are carried in
+  // locals and only one load per iteration fetches the next rightX. The
+  // deletion choice is a branchless select; only the snake and the
+  // termination test still branch (both almost always not taken).
   push(get(D), c(1), ['i32.shl'], c(1), ['i32.sub'], set(TWODM1));
   push(get(D), c(1), ['i32.shl'], set(TWOD));
   push(c(-1), set(DOWNX));
@@ -315,85 +292,104 @@ const funcBody = (() => {
   return body;
 })();
 
-// --- module sections.
-const magic = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
-out.push(...magic);
-// type section: 1 type: (i32 x5) -> i32.
-{
-  const tb = [];
-  const tu32 = (v) => {
+/** Assemble the module bytes (validated). Pure: the same bytes every call. */
+export function buildWasmBytes() {
+  const out = [];
+  const u8 = (b) => out.push(b & 0xff);
+  const u32 = (v) => {
     do {
-      let t = v & 0x7f;
+      let b = v & 0x7f;
       v >>>= 7;
-      if (v) t |= 0x80;
-      tb.push(t);
+      if (v) b |= 0x80;
+      u8(b);
     } while (v);
   };
-  tu32(1);
-  tb.push(0x60, 5, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f);
-  section(1, tb);
-}
-// function section: 1 function of type 0.
-{
-  const fb = [1, 0];
-  section(3, fb);
-}
-// memory section: 1 memory, min 16 pages, max 16384 pages.
-{
-  const mb = [1, 0x01];
-  const tu32 = (v) => {
-    do {
-      let t = v & 0x7f;
-      v >>>= 7;
-      if (v) t |= 0x80;
-      mb.push(t);
-    } while (v);
+  const bytes = (arr) => arr.forEach(u8);
+  const section = (id, body) => {
+    u8(id);
+    u32(body.length);
+    bytes(body);
   };
-  tu32(16);
-  tu32(16384);
-  section(5, mb);
-}
-// export section: memory "memory", func "myers".
-{
-  const eb = [];
-  const tu32 = (v) => {
-    do {
-      let t = v & 0x7f;
-      v >>>= 7;
-      if (v) t |= 0x80;
-      eb.push(t);
-    } while (v);
-  };
-  const name = (s) => {
-    tu32(s.length);
-    for (const ch of s) eb.push(ch.charCodeAt(0));
-  };
-  tu32(2);
-  name('memory');
-  eb.push(0x02, 0);
-  name('myers');
-  eb.push(0x00, 0);
-  section(7, eb);
-}
-// code section: 1 function body.
-{
-  const cb = [];
-  const tu32 = (v) => {
-    do {
-      let t = v & 0x7f;
-      v >>>= 7;
-      if (v) t |= 0x80;
-      cb.push(t);
-    } while (v);
-  };
-  tu32(1);
-  tu32(funcBody.length);
-  cb.push(...funcBody);
-  section(10, cb);
+  out.push(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+  // type section: 1 type: (i32 x5) -> i32.
+  {
+    const tb = [];
+    const tu32 = (v) => {
+      do {
+        let t = v & 0x7f;
+        v >>>= 7;
+        if (v) t |= 0x80;
+        tb.push(t);
+      } while (v);
+    };
+    tu32(1);
+    tb.push(0x60, 5, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f);
+    section(1, tb);
+  }
+  // function section: 1 function of type 0.
+  section(3, [1, 0]);
+  // memory section: 1 memory, min 16 pages, max 16384 pages.
+  {
+    const mb = [1, 0x01];
+    const tu32 = (v) => {
+      do {
+        let t = v & 0x7f;
+        v >>>= 7;
+        if (v) t |= 0x80;
+        mb.push(t);
+      } while (v);
+    };
+    tu32(16);
+    tu32(16384);
+    section(5, mb);
+  }
+  // export section: memory "memory", func "myers".
+  {
+    const eb = [];
+    const tu32 = (v) => {
+      do {
+        let t = v & 0x7f;
+        v >>>= 7;
+        if (v) t |= 0x80;
+        eb.push(t);
+      } while (v);
+    };
+    const name = (s) => {
+      tu32(s.length);
+      for (const ch of s) eb.push(ch.charCodeAt(0));
+    };
+    tu32(2);
+    name('memory');
+    eb.push(0x02, 0);
+    name('myers');
+    eb.push(0x00, 0);
+    section(7, eb);
+  }
+  // code section: 1 function body.
+  {
+    const cb = [];
+    const tu32 = (v) => {
+      do {
+        let t = v & 0x7f;
+        v >>>= 7;
+        if (v) t |= 0x80;
+        cb.push(t);
+      } while (v);
+    };
+    tu32(1);
+    tu32(funcBody.length);
+    cb.push(...funcBody);
+    section(10, cb);
+  }
+  const wasm = new Uint8Array(out);
+  if (!WebAssembly.validate(wasm)) throw new Error('generated wasm does not validate');
+  return wasm;
 }
 
-const wasm = new Uint8Array(out);
-if (!WebAssembly.validate(wasm)) throw new Error('generated wasm does not validate');
-const dir = dirname(fileURLToPath(import.meta.url));
-writeFileSync(join(dir, '..', 'diff.wasm'), wasm);
-console.log(`wrote diff.wasm (${wasm.length} bytes), validates OK`);
+// Run directly: write diff.wasm next to solve.js for inspection.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const wasm = buildWasmBytes();
+  writeFileSync(join(dir, '..', 'diff.wasm'), wasm);
+  console.log(`wrote diff.wasm (${wasm.length} bytes), validates OK`);
+}
